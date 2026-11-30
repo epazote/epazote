@@ -3,13 +3,15 @@ name: Release
 
 # Run manually on `develop` (`just release`). The commit is the one Test & Build already
 # passed on develop; nothing is bumped or committed here. The run builds that commit and
-# publishes the GitHub release (which creates the tag) and the crate. `main` is moved by
-# `just release` once this run has succeeded and develop's own Test & Build has finished
-# (a still-pending `CI OK` blocks protected-branch updates, even for the workflow's token).
-# A failed job is fixed by "Re-run failed jobs"; nothing is published before every build
-# job has succeeded.
+# publishes the GitHub release, crate, and container image. `just release` moves `main`
+# after the release succeeds and the exact develop commit passes the CI gate again.
 on:
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full SHA of the successful develop CI candidate
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -33,14 +35,13 @@ jobs:
     permissions:
       contents: read
       actions: read
-      checks: read
     outputs:
       version: ${{ steps.check.outputs.version }}
       package: ${{ steps.check.outputs.package }}
       rust: ${{ steps.rust.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -71,47 +72,23 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
           INFO_NAME: ${{ steps.info.outputs.name }}
           INFO_VERSION: ${{ steps.info.outputs.version }}
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF}" != refs/heads/develop ]]; then
-            echo "::error::Run the release on develop (got ${GITHUB_REF})."
+          if [[ "$GITHUB_REF" != refs/heads/develop || "$GITHUB_SHA" != "$EXPECTED_SHA" ]]; then
+            echo "::error::Dispatch develop at the expected candidate SHA ($EXPECTED_SHA)."
             exit 1
           fi
-          version="${INFO_VERSION}"
-          package="${INFO_NAME}"
-          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Cargo.toml has no X.Y.Z version (found '${version}')."
+          if ! git merge-base --is-ancestor origin/main "$GITHUB_SHA"; then
+            echo "::error::Develop must contain main before releasing."
             exit 1
           fi
-          if git rev-parse -q --verify "refs/tags/${version}" >/dev/null; then
-            echo "::error::${version} is already tagged; bump the version on develop first."
-            exit 1
-          fi
-          latest="$(git tag --list | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
-          if [[ -n "${latest}" && "$(printf '%s\n%s\n' "${latest}" "${version}" | sort -V | tail -n 1)" != "${version}" ]]; then
-            echo "::error::${version} is below the latest release ${latest}; bump to a higher version."
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor origin/main "${GITHUB_SHA}"; then
-            echo "::error::main has commits that develop does not; merge main into develop first."
-            exit 1
-          fi
-          # `CI OK` is Test & Build's aggregate of every gating job; it must have
-          # succeeded on exactly this commit (a non-gating job, such as coverage, failing
-          # does not block the release).
-          if ! passed="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?check_name=CI%20OK&status=completed" \
-            --jq '[.check_runs[] | select(.name == "CI OK" and .conclusion == "success")] | length' 2>/dev/null)" \
-            || [[ ! "${passed}" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::${GITHUB_SHA} has no successful CI OK check; wait for Test & Build to pass on develop."
-            exit 1
-          fi
-          {
-            echo "version=${version}"
-            echo "package=${package}"
-          } >> "$GITHUB_OUTPUT"
-          echo "Releasing ${package} ${version} from ${GITHUB_SHA} (CI OK passed)."
+          gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name' |
+            bash .github/scripts/check-release-version.sh "$INFO_VERSION"
+          bash .github/scripts/ci-ok-status.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          printf 'version=%s\npackage=%s\n' "$INFO_VERSION" "$INFO_NAME" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build and package (${{ matrix.target }})
@@ -127,9 +104,11 @@ jobs:
           - build: linux
             os: ubuntu-latest
             target: x86_64-unknown-linux-musl
+            image_arch: amd64
           - build: linux
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
+            image_arch: arm64
           - build: macos
             os: macos-latest
             target: x86_64-apple-darwin
@@ -138,7 +117,7 @@ jobs:
             target: aarch64-apple-darwin
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -157,6 +136,15 @@ jobs:
           target: ${{ matrix.target }}
           package: ${{ steps.build.outputs.name }}
 
+      - name: Build and smoke-test the runtime image
+        if: matrix.image_arch != ''
+        env:
+          ARCH: ${{ matrix.image_arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          bash .github/container/build-native.sh "$ARCH" "target/$TARGET/release/epazote" epazote:release
+          bash .github/container/smoke-test.sh epazote:release "$VERSION"
+
       - name: Package the archive
         shell: bash
         env:
@@ -171,10 +159,11 @@ jobs:
           tar -czf "dist/${dirname}.tar.gz" "${dirname}"
 
       - name: Upload the release files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.target }}
           path: dist/*
+          overwrite: true
           if-no-files-found: error
 
   crate:
@@ -184,7 +173,7 @@ jobs:
     needs: guard
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -200,10 +189,11 @@ jobs:
         run: cargo publish --dry-run --locked
 
       - name: Upload the crate
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-crate
           path: target/package/${{ needs.guard.outputs.package }}-${{ needs.guard.outputs.version }}.crate
+          overwrite: true
           if-no-files-found: error
 
   release:
@@ -218,6 +208,8 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+    outputs:
+      crate_checksum: ${{ steps.publish.outputs.crate_checksum }}
     env:
       VERSION: ${{ needs.guard.outputs.version }}
       PACKAGE: ${{ needs.guard.outputs.package }}
@@ -225,17 +217,16 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Download the release files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dist-*
-          merge-multiple: true
-          path: dist
+          path: incoming
 
       # An immutable release cannot be completed later, so the file set is checked first.
       # Keep this list in step with the build matrix: a missing or extra file stops the release.
@@ -243,6 +234,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir dist
+          shopt -s nullglob dotglob
+          for file in incoming/dist-*/*; do
+            name=${file##*/}
+            if [[ ! -f "$file" || -L "$file" || -e "dist/$name" ]]; then
+              echo "::error::Invalid or duplicate release file: $file"
+              exit 1
+            fi
+            mv -- "$file" "dist/$name"
+          done
           expected="$(
             {
               for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-apple-darwin aarch64-apple-darwin; do
@@ -255,7 +256,7 @@ jobs:
               echo "${PACKAGE}-${VERSION}-1.aarch64.rpm"
             } | sort
           )"
-          actual="$(ls dist | sort)"
+          actual="$(find dist -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)"
           if [[ "${actual}" != "${expected}" ]]; then
             echo "::error::The built files differ from the expected set."
             diff <(echo "${expected}") <(echo "${actual}") || true
@@ -270,7 +271,7 @@ jobs:
           cat SHA256SUMS
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
 
@@ -283,7 +284,7 @@ jobs:
           previous="$(git describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' "${GITHUB_SHA}" 2>/dev/null || true)"
           range="${GITHUB_SHA}"
           [[ -z "${previous}" ]] || range="${previous}..${GITHUB_SHA}"
-          changes="$(git log --no-merges --format='- %s (%h)' "${range}" | grep -vE '^- (cargo bump|(bump version to )?[0-9]+\.[0-9]+\.[0-9]+) \([0-9a-f]+\)$' || true)"
+          changes="$(git log --no-merges --format='- %s (%h)' "${range}" | grep -viE '^- (cargo bump|(bump version to )?[0-9]+\.[0-9]+\.[0-9]+) \([0-9a-f]+\)$' || true)"
           {
             echo "## Changes"
             echo
@@ -297,60 +298,71 @@ jobs:
             echo
             echo '```sh'
             echo 'sha256sum --check --ignore-missing SHA256SUMS'
-            echo "gh attestation verify <file> --repo ${GITHUB_REPOSITORY} --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+            echo "gh attestation verify <file> --repo ${GITHUB_REPOSITORY} --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/release.yml --source-ref refs/heads/develop"
             echo '```'
             echo
-            echo "Built with Rust ${RUST}."
+            echo "Built from \`$GITHUB_SHA\` with Rust $RUST."
           } > "${RUNNER_TEMP}/notes.md"
           cat "${RUNNER_TEMP}/notes.md"
 
-      # Assets go on a draft first: publishing creates the tag at the tested commit, and
-      # an immutable release accepts no uploads afterwards. A draft left by a failed run
-      # is replaced; a published release is left alone.
-      - name: Create the release
-        shell: bash
-        run: |
-          set -euo pipefail
-          if state="$(gh release view "${VERSION}" --json isDraft --jq .isDraft 2>/dev/null)"; then
-            if [[ "${state}" == false ]]; then
-              echo "Release ${VERSION} is already published."
-              exit 0
-            fi
-            gh release delete "${VERSION}" --yes
-          fi
-          gh release create "${VERSION}" dist/* \
-            --draft \
-            --target "${GITHUB_SHA}" \
-            --title "${VERSION}" \
-            --notes-file "${RUNNER_TEMP}/notes.md"
-          gh release edit "${VERSION}" --draft=false --latest
+      - name: Publish and verify the GitHub release
+        id: publish
+        run: bash .github/scripts/github-release.sh
 
-      # What a user can download must be exactly what was built, and the tag must sit on the
-      # tested commit. This also runs when a re-run finds the release already published.
-      - name: Check the published release
-        shell: bash
+  image:
+    name: Container image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [guard, release]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      PACKAGE: ${{ needs.guard.outputs.package }}
+      VERSION: ${{ needs.guard.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the Linux release archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*-unknown-linux-musl
+          merge-multiple: true
+          path: dist
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Stage and verify the image
+        id: stage
+        run: bash .github/container/stage-release.sh
+
+      - name: Attest the image index
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.stage.outputs.image }}
+          subject-digest: ${{ steps.stage.outputs.digest }}
+          push-to-registry: true
+
+      - name: Publish or verify the version tag
+        env:
+          IMAGE: ${{ steps.stage.outputs.image }}
+          DIGEST: ${{ steps.stage.outputs.digest }}
+          PUBLISH: ${{ steps.stage.outputs.publish }}
         run: |
           set -euo pipefail
-          tag_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${VERSION}" --jq '.object.sha')"
-          if [[ "${tag_sha}" != "${GITHUB_SHA}" ]]; then
-            echo "::error::Tag ${VERSION} points at ${tag_sha}, not at the tested commit ${GITHUB_SHA}."
-            exit 1
+          if [[ "$PUBLISH" == true ]]; then
+            docker buildx imagetools create --tag "$IMAGE:$VERSION" "$IMAGE@$DIGEST"
           fi
-          expected="$(ls dist | sort)"
-          actual="$(gh release view "${VERSION}" --json assets --jq '.assets[].name' | sort)"
-          if [[ "${actual}" != "${expected}" ]]; then
-            echo "::error::Release ${VERSION} holds: $(tr '\n' ' ' <<<"${actual}"); expected: $(tr '\n' ' ' <<<"${expected}")."
-            exit 1
-          fi
-          # The bytes too: download what a user would get and compare it with what was built.
-          published="${RUNNER_TEMP}/published"
-          rm -rf "${published}"
-          gh release download "${VERSION}" --dir "${published}"
-          if ! diff <(cd dist && sha256sum -- * | sort -k2) <(cd "${published}" && sha256sum -- * | sort -k2); then
-            echo "::error::The published files differ from the files that were built."
-            exit 1
-          fi
-          echo "Release ${VERSION} is on ${GITHUB_SHA} with $(wc -l <<<"${actual}") files."
+          actual="$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -er .digest)"
+          [[ "$actual" == "$DIGEST" ]] || { echo "::error::$IMAGE:$VERSION points to $actual, expected $DIGEST."; exit 1; }
+          printf "Image \`%s:%s\`\n\nPinned reference \`%s@%s\`\n" "$IMAGE" "$VERSION" "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     name: Publish to crates.io
@@ -365,35 +377,69 @@ jobs:
     env:
       VERSION: ${{ needs.guard.outputs.version }}
       PACKAGE: ${{ needs.guard.outputs.package }}
+      CRATE_CHECKSUM: ${{ needs.release.outputs.crate_checksum }}
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Check the registry checksum before uploading
+        id: exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CRATE_CHECKSUM" =~ ^[0-9a-f]{64}$ ]]
+          held="$(bash .github/scripts/crates-io-checksum.sh "$PACKAGE" "$VERSION")"
+          case "$held" in
+            "$CRATE_CHECKSUM")
+              echo "$PACKAGE $VERSION already has the verified checksum."
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              ;;
+            absent) ;;
+            *) echo "::error::crates.io already holds $PACKAGE $VERSION with different bytes."; exit 1 ;;
+          esac
+
       - name: Install Rust
+        if: steps.exists.outputs.published != 'true'
         uses: ./.github/actions/rust-toolchain
         with:
           toolchain: ${{ needs.guard.outputs.rust }}
 
-      - name: Is it already on crates.io
-        id: exists
-        shell: bash
+      - name: Compare the package before publishing
+        if: steps.exists.outputs.published != 'true'
         run: |
-          if curl -sf -A "${PACKAGE}-release" "https://crates.io/api/v1/crates/${PACKAGE}/${VERSION}" >/dev/null; then
-            echo "${PACKAGE} ${VERSION} is already on crates.io."
-            echo "published=true" >> "$GITHUB_OUTPUT"
-          fi
+          cargo package --locked --no-verify
+          printf '%s  %s\n' "$CRATE_CHECKSUM" "target/package/$PACKAGE-$VERSION.crate" | sha256sum --check
 
       # Short-lived token from crates.io Trusted Publishing; no registry secret is stored.
       - name: Get a crates.io token
         id: auth
         if: steps.exists.outputs.published != 'true'
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
-      # Cargo packages this same checkout; it does not upload the GitHub .crate asset.
       - name: Publish
         if: steps.exists.outputs.published != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish --locked --no-verify
+
+      - name: Verify the uploaded crate
+        if: steps.exists.outputs.published != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..10}; do
+            if held="$(bash .github/scripts/crates-io-checksum.sh "$PACKAGE" "$VERSION")" &&
+               [[ "$held" != absent ]]; then
+              [[ "$held" == "$CRATE_CHECKSUM" ]] || {
+                echo "::error::crates.io holds $PACKAGE $VERSION with different bytes."
+                exit 1
+              }
+              echo "Verified the crates.io checksum for $PACKAGE $VERSION."
+              exit 0
+            fi
+            if (( attempt < 10 )); then sleep 6; fi
+          done
+          echo "::error::The crates.io checksum is unavailable. Re-run this job to verify the upload."
+          exit 1

@@ -1,6 +1,25 @@
 Changelog
 =========
 
+## 5.3.0
+
+### Security
+
+- Update `url` to 2.5.9 to resolve the stack overflow advisory
+  [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592).
+- Remove the unused, unmaintained `chrono` dependency
+  ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)).
+
+### Changed
+
+- Refresh Cargo dependencies, including `built` 0.9 and `serde-saphyr` 2.2.
+- Show the short Git commit hash and commit date in `epazote --version` when
+  built from a Git checkout. Cargo packages include the recorded hash.
+- Add signed version bump recipes and bind releases to the successful
+  `develop` CI run for the candidate commit.
+- Build and publish a non-root Linux container image for `amd64` and `arm64`.
+  Include a Kubernetes deployment and metrics service example.
+
 ## 5.2.1 (2026-11-10)
 
 ### Release

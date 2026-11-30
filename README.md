@@ -221,12 +221,31 @@ Available variables:
 
 > default configuration file is `epazote.yml`
 
+Use `epazote --version` to see the version, short Git commit hash, and commit date
+for builds from a Git checkout. Builds from a published crate include the recorded
+hash. Use `epazote -V` for the version alone.
+
 Prometheus metrics are served on port `9080` by default (`--port` / `EPAZOTE_PORT`).
 The metrics server binds to all interfaces (`[::]`) by default; use `--bind` /
 `EPAZOTE_BIND` to restrict it, e.g. `epazote -c epazote.yml --bind 127.0.0.1` to keep
 `/metrics` local-only.
 
 Logs are pretty-printed by default for easier debugging. Use `--json-logs` if you want structured JSON logs instead.
+
+### Kubernetes
+
+Release images at `ghcr.io/epazote/epazote` support `linux/amd64` and
+`linux/arm64`. The image runs as UID 65532 and includes a shell and CA
+certificates for command checks and HTTPS checks. For a private GHCR package,
+configure a registry pull secret in the Deployment.
+
+Edit `epazote.yml` in the ConfigMap in [the deployment example](contrib/kubernetes/epazote.yml)
+and apply it with `kubectl apply -f contrib/kubernetes/epazote.yml`. The Service
+exposes `/metrics` on port `9080` inside the cluster. Restart the Deployment
+after updating the ConfigMap because Epazote loads its configuration at startup.
+
+Use one replica when checks trigger fallback actions. The example uses a
+`Recreate` rollout so two Pods do not run the same fallbacks during an update.
 
 
 https://epazote.io

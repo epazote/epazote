@@ -59,14 +59,10 @@ pub fn new() -> Command {
         .literal(AnsiColor::Blue.on_default() | Effects::BOLD)
         .placeholder(AnsiColor::Green.on_default());
 
-    let git_hash = built_info::GIT_COMMIT_HASH.unwrap_or("unknown");
-    let long_version: &'static str =
-        Box::leak(format!("{} - {}", env!("CARGO_PKG_VERSION"), git_hash).into_boxed_str());
-
-    Command::new("epazote")
+    Command::new(env!("CARGO_PKG_NAME"))
         .about("Automated HTTP (microservices) supervisor 🌿")
         .version(env!("CARGO_PKG_VERSION"))
-        .long_version(long_version)
+        .long_version(env!("EPAZOTE_LONG_VERSION"))
         .color(ColorChoice::Auto)
         .styles(styles)
         .arg(
@@ -118,12 +114,10 @@ pub fn new() -> Command {
 }
 
 #[cfg(test)]
-#[allow(deprecated, clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::cli::test_env::{EnvVarGuard, lock_and_clear_cli_env};
-    use assert_cmd::Command;
-    use predicates::prelude::*;
     use std::{ffi::OsStr, fs::File, io::Write};
     use tempfile::Builder;
 
@@ -147,73 +141,6 @@ services:
             .expect("Failed to write to config file");
         f.flush().expect("Failed to flush config file");
         dir
-    }
-
-    #[test]
-    fn test_help() {
-        let (_lock, _env) = lock_and_clear_cli_env();
-        let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).expect("Failed to find bin");
-        let assert = cmd.arg("--help").assert();
-
-        assert.stdout(predicate::str::contains(
-            "Automated HTTP (microservices) supervisor 🌿",
-        ));
-    }
-
-    #[test]
-    fn test_invalid_body_regex_halts_startup() {
-        let (_lock, _env) = lock_and_clear_cli_env();
-        let dir = Builder::new()
-            .prefix("epazote")
-            .tempdir()
-            .expect("Failed to create temp dir");
-        let file = dir.path().join("bad-regex.yml");
-        let mut f = File::create(&file).expect("Failed to create config file");
-        f.write_all(
-            br#"---
-services:
-  test:
-    url: https://epazote.io
-    every: 1m
-    expect:
-      status: 200
-      body: r"(unclosed"
-"#,
-        )
-        .expect("Failed to write config");
-        f.flush().expect("Failed to flush config");
-
-        let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).expect("Failed to find bin");
-        let assert = cmd.arg("-c").arg(&file).assert();
-
-        assert
-            .failure()
-            .stderr(predicate::str::contains("invalid regex in 'expect.body'"));
-    }
-
-    #[test]
-    fn test_default_no_config() {
-        let (_lock, _env) = lock_and_clear_cli_env();
-        let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).expect("Failed to find bin");
-        let assert = cmd.arg("-c no-config.yml").assert();
-
-        assert.stderr(predicate::str::contains(
-            "Invalid file path of file does not exists",
-        ));
-    }
-
-    #[test]
-    fn test_default_no_config_in_path() {
-        let (_lock, _env) = lock_and_clear_cli_env();
-        let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).expect("Failed to find bin");
-
-        let temp_dir = std::env::temp_dir();
-
-        let assert = cmd.current_dir(temp_dir).assert();
-
-        assert.stderr(predicate::str::contains(
-            "Invalid file path of file does not exists",
-        ));
     }
 
     #[test]

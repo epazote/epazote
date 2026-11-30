@@ -1,10 +1,92 @@
 #![allow(deprecated, clippy::unwrap_used, clippy::expect_used)]
 use assert_cmd::cargo::CommandCargoExt;
+use predicates::str::contains;
 use reqwest::Client;
 use std::process::{Child, Command};
 use std::time::Duration;
 use tempfile::NamedTempFile;
 use tokio::time::sleep;
+
+fn cli_command() -> assert_cmd::Command {
+    let mut command = assert_cmd::cargo::cargo_bin_cmd!("epazote");
+    command
+        .env_remove("EPAZOTE_CONFIG")
+        .env_remove("EPAZOTE_PORT")
+        .env_remove("EPAZOTE_BIND")
+        .env_remove("EPAZOTE_VERBOSE")
+        .env_remove("EPAZOTE_JSON_LOGS");
+    command
+}
+
+#[test]
+fn test_help() {
+    cli_command()
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(contains("Automated HTTP (microservices) supervisor 🌿"));
+}
+
+#[test]
+fn test_version_flags() {
+    let name = env!("CARGO_PKG_NAME");
+    for (flag, version) in [
+        ("--version", env!("EPAZOTE_LONG_VERSION")),
+        ("-V", env!("CARGO_PKG_VERSION")),
+    ] {
+        cli_command()
+            .arg(flag)
+            .assert()
+            .success()
+            .stdout(format!("{name} {version}\n"));
+    }
+}
+
+#[test]
+fn test_invalid_body_regex_halts_startup() {
+    let config = NamedTempFile::new().expect("Failed to create config file");
+    std::fs::write(
+        config.path(),
+        r#"---
+services:
+  test:
+    url: https://epazote.io
+    every: 1m
+    expect:
+      status: 200
+      body: r"(unclosed"
+"#,
+    )
+    .expect("Failed to write config file");
+
+    cli_command()
+        .arg("-c")
+        .arg(config.path())
+        .assert()
+        .failure()
+        .stderr(contains("invalid regex in 'expect.body'"));
+}
+
+#[test]
+fn test_missing_explicit_config() {
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    cli_command()
+        .current_dir(dir.path())
+        .args(["-c", "no-config.yml"])
+        .assert()
+        .failure()
+        .stderr(contains("Invalid file path of file does not exists"));
+}
+
+#[test]
+fn test_missing_default_config() {
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    cli_command()
+        .current_dir(dir.path())
+        .assert()
+        .failure()
+        .stderr(contains("Invalid file path of file does not exists"));
+}
 
 /// Ask Epazote to shut down through the same signal path used by service
 /// managers, then fall back to a hard kill if it fails to exit promptly.

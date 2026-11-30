@@ -9,43 +9,54 @@ GitHub release notes supplement it.
 
 ## Release contract
 
-- Release only `develop`, with an untagged plain `X.Y.Z` version greater than every
-  existing release-version tag. `origin/main` must be an ancestor of that commit.
-- A completed successful check named exactly `CI OK` must exist on that exact SHA.
-  It aggregates tests, security audit, all four builds/Linux packaging, and the crate
-  package/dry run. Coverage is deliberately non-gating.
+- Release only `develop` at the dispatched candidate SHA. `origin/main` must be
+  an ancestor of that commit. Each version must be the next patch, minor, or
+  major above the highest stable tag. After `5.2.1`, the allowed versions are
+  `5.2.2`, `5.3.0`, and `6.0.0`.
+- The `develop` push at that exact SHA must have a completed `CI OK` job.
+  It aggregates tests, the security audit, all four builds, Linux packaging and
+  container smoke tests, and the crate package and dry run. Coverage is non-gating.
 - The guard resolves Rust stable once to an exact version. Every Rust release job
-  uses it, including failed-job reruns; notes end with `Built with Rust X.Y.Z`.
+  uses it, including failed-job reruns. Notes record the source SHA and compiler.
 - No release job restores caches, including registry sources or packager executables.
   Packaging tools are pinned and installed with `--locked`. Binaries use default
   features: telemetry is not compiled in. Optional telemetry remains opt-in.
 - Upload all assets to a draft before publishing it. Publishing creates the version
   tag at the tested SHA, after every build and crate check passes. Never move tags.
-- Verify the published tag, exact asset list, and downloaded bytes before crates.io
-  publication. GitHub and crates.io publication are **not atomic**.
+- Verify draft asset digests before publishing. Verify the public tag and
+  downloaded bytes before publishing to crates.io and GHCR. These publishers
+  run independently after the GitHub release is verified.
 - Commits must be signed. The lightweight tag GitHub creates is **unsigned**.
 
 ## Daily release
 
-Prerequisites: `bash`, `git`, `just`, authenticated `gh`, and a registered commit-signing
-key. Use **one release operator at a time**: workflow serialization does not uniquely
-attribute competing local dispatch commands.
+Install Bash, Git, Just, jq, and Cargo Edit. Authenticate `gh` for the release
+repository and configure a Git signing key recognized by GitHub. Both `origin`
+URLs must point to the same GitHub.com repository.
 
 1. Contributions and dependency updates land on `sandbox`. Update the changelog.
-2. Make a signed version bump the **last** release-preparation commit, covering
-   `Cargo.toml` and `Cargo.lock` (for example, `cargo set-version --bump patch`).
-   Review the version; this workflow never bumps, commits, or pushes preparation.
-   The existing 5.2.0 is already tagged: the first release using this flow needs a
-   higher version, not another 5.2.0.
-3. Wait for `CI OK` on `sandbox`, then fast-forward `develop` to that exact green SHA
-   and push. Squashing or rebasing changes the SHA and requires fresh CI.
-4. Run `just release`. It fetches `develop`, captures its SHA and the previous release
-   run ID, dispatches `release.yml` on `develop`, selects the **lowest new run ID**
-   matching that SHA, and requires that release run to succeed.
-5. The recipe finds `develop`'s push-triggered `build.yml` run for the captured SHA,
-   waits for completion, and requires its **CI OK job**, not its whole-workflow
-   conclusion, to succeed. Missing, skipped, cancelled, or failed gates stop it;
-   a coverage-only failure does not. It then pushes that SHA to `main` without force.
+2. Make the signed version bump the last release-preparation commit on a clean
+   `sandbox` checkout.
+
+   ```sh
+   just bump-minor           # 5.3.0 from 5.2.1
+   # just bump               # patch
+   # just bump-major         # major
+   candidate=$(git rev-parse HEAD)
+   git push origin "$candidate:refs/heads/sandbox"
+   ```
+
+   Each recipe checks the current checkout, bumps the version, checks it against
+   the fetched tags, updates the lockfile, and tests again before committing
+   `Cargo.toml`, `Cargo.lock`, and any Kubernetes example image tag change.
+   The commit remains local until you push it.
+3. Wait for `CI OK` on `sandbox`, then push that exact SHA to `develop` with
+   `git push origin "$candidate:refs/heads/develop"`. A rebase or squash creates
+   a new SHA that needs fresh CI.
+4. Wait for `CI OK` on the `develop` push and run `just release` when ready to
+   publish. The recipe checks the exact SHA's develop gate, dispatches it with
+   `expected_sha`, and follows the run ID returned by GitHub. After the release
+   succeeds it checks `CI OK` again and fast-forwards `main` to the same SHA.
 
 Keep `develop` and `main` fast-forward only. The workflow never pushes `main`;
 protected-branch updates use the operator's credentials after the final gate.
@@ -53,25 +64,30 @@ protected-branch updates use the operator's credentials after the final gate.
 ## Job graph and files
 
 ```text
-guard ──► build[4 targets] ──┐
-      └─► crate ────────────┴─► release ──► publish
+guard ──► build[4 targets] ──┐                 ┌─► publish crate
+      └─► crate ────────────┴─► release ─────┤
+                                               └─► publish image
 ```
 
-- **guard:** branch, monotonic version, tag absence, main ancestry, exact-SHA CI gate;
+- **guard:** branch and expected SHA, next allowed version, main ancestry, develop CI gate;
   resolve the release compiler once.
 - **build:** Linux x86_64 on `ubuntu-latest`, Linux ARM64 on `ubuntu-24.04-arm`, and
   both Darwin architectures on `macos-latest`. Linux binaries run `--version` and
   must report the manifest version (Epazote also reports a git hash). macOS x86_64
   may cross-compile on ARM; both macOS binaries are not necessarily executable on
   that runner. Both Linux legs strip and validate RPM/DEB metadata, payload paths,
-  permissions, and Debian scripts without installing packages.
+  permissions, and Debian scripts without installing packages. They run the
+  container smoke test on their native architecture.
 - **crate:** `cargo package --locked` and `cargo publish --dry-run --locked`;
   upload the exact `.crate` as a release asset.
 - **release:** enforce the nine-file set, generate `SHA256SUMS`, attest all ten files,
   generate notes, create/upload the draft, publish, and verify tag/assets/bytes.
-- **publish:** skip an existing crates.io version, otherwise use Trusted Publishing
-  and `cargo publish --locked --no-verify`. Cargo packages from the same checkout;
-  it does **not** upload the GitHub `.crate` asset directly to crates.io.
+- **publish:** use Trusted Publishing and `cargo publish --locked --no-verify`.
+  Compare the crate checksum on crates.io with the verified release asset.
+- **image:** build the GHCR index from the two Linux release archives, check both
+  platforms and binary contents, attest the index, then assign the version tag.
+  The Container image job summary records the pinned `ghcr.io/epazote/epazote@sha256:…`
+  reference for deployment. Container images use the default feature set.
 
 For `${VERSION}`, exactly these nine files exist before checksums:
 
@@ -102,10 +118,11 @@ Read the refusal before retrying. Wrong branch/version, existing or lower tag,
 main ancestry, and absent successful exact-SHA `CI OK` all block the guard.
 
 Use **Re-run failed jobs** for transient external failures. Successful jobs keep
-outputs, including the guard's resolved compiler. A leftover draft is replaced;
-an already published release is never overwritten, only re-verified. A version
-already on crates.io skips authentication/publication. Re-running the entire
-workflow or the guard resolves Rust again and rejects an already tagged version.
+outputs, including the guard's resolved compiler. A rerun may replace its own
+incomplete draft and re-verifies any published release. An existing crates.io
+version must have the verified checksum. Re-running the guard rejects an already
+tagged version. Review and remove an abandoned draft from a different run before
+starting a replacement run.
 
 Before publication, fix source on `sandbox`, run CI, promote the exact green SHA,
 and dispatch again. After a tag is public, any source fix needs a **new version**;
@@ -138,6 +155,9 @@ These are required maintainer actions, not settings applied by this change:
 - Configure the existing crates.io **epazote** crate's Trusted Publisher for owner
   **epazote**, repository **epazote**, workflow **release.yml**. There is no stored
   token fallback. Retire the old `CRATES_TOKEN` after this configuration is confirmed.
+- GHCR publication uses the repository's `GITHUB_TOKEN`. After the first publish,
+  set the package to public for the Kubernetes example or configure Kubernetes
+  with a registry pull secret.
 - No environment is required by this workflow. If repository policy adds one, allow
   `develop` and match its identity in the Trusted Publisher configuration.
 - Confirm repository support/policy for provenance attestations and immutable
@@ -152,8 +172,17 @@ Download the desired assets and `SHA256SUMS` from
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify <file> \
   --repo epazote/epazote \
-  --signer-workflow epazote/epazote/.github/workflows/release.yml
+  --signer-workflow epazote/epazote/.github/workflows/release.yml \
+  --source-ref refs/heads/develop
+gh attestation verify oci://ghcr.io/epazote/epazote@sha256:<index-digest> \
+  --repo epazote/epazote \
+  --signer-workflow epazote/epazote/.github/workflows/release.yml \
+  --source-ref refs/heads/develop
 ```
+
+On Linux, build the local Podman index with `just image` after building release binaries
+for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` with the
+appropriate native or cross C toolchain. The local tag is `localhost/epazote:local`.
 
 The checksum command checks downloaded files; provenance binds a file to the
 workflow identity. Release notes identify the compiler. Stable CI and release can

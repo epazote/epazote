@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: epazote
+data:
+  epazote.yml: |
+    services:
+      homepage:
+        url: https://epazote.io/
+        every: 1m
+        expect:
+          status: 200
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: epazote
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: epazote
+  template:
+    metadata:
+      labels:
+        app: epazote
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: epazote
+          image: ghcr.io/epazote/epazote:5.3.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: metrics
+              containerPort: 9080
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+          volumeMounts:
+            - name: config
+              mountPath: /etc/epazote
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: epazote
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: epazote
+spec:
+  selector:
+    app: epazote
+  ports:
+    - name: metrics
+      port: 9080
+      targetPort: metrics

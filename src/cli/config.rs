@@ -798,12 +798,12 @@ fn yaml_options() -> serde_saphyr::Options {
     }
 }
 
-/// An unquoted scalar that `serde_yaml_ng` read as a string and `serde-saphyr`
-/// reads as a number.
+/// An unquoted scalar that `serde_yaml_ng` read as a string and the
+/// configuration requires the operator to disambiguate.
 #[derive(Clone)]
 struct AmbiguousNumber {
     text: String,
-    // The number `serde-saphyr` reads, written plainly, to suggest as the fix.
+    // The equivalent number in decimal notation, to suggest as the fix.
     number: String,
     line: usize,
     column: usize,
@@ -968,11 +968,11 @@ fn check_ambiguous(frames: &[Frame], found: &AmbiguousNumber) -> Result<()> {
     } = found;
 
     Err(anyhow!(
-        "Service '{service}', '{label}' at line {line}, column {column}: {text} is read as a number, not as the string \"{text}\" it was before 5.1.0. Quote it (\"{text}\") to keep the string, or write {number} for the number."
+        "Service '{service}', '{label}' at line {line}, column {column}: {text} has an ambiguous numeric spelling. Quote it (\"{text}\") to keep the string, or write {number} for the number."
     ))
 }
 
-/// The number `serde-saphyr` reads from a plain scalar that `serde_yaml_ng`
+/// The numeric equivalent of a plain scalar that `serde_yaml_ng`
 /// read as a string, such as `007`, `0X10` or `1_000`.
 fn ambiguous_number(value: &str) -> Option<String> {
     if !value.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | '-' | '.'))
@@ -981,7 +981,18 @@ fn ambiguous_number(value: &str) -> Option<String> {
         return None;
     }
 
-    match serde_saphyr::from_str_with_options(value, yaml_options()).ok()? {
+    // `serde-saphyr` 2.2 infers strings for uppercase radix prefixes. Keep
+    // requiring explicit strings or numbers for these spellings in config.
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let normalized;
+    let numeric_spelling = if matches!(digits.as_bytes(), [b'0', b'X' | b'O' | b'B', ..]) {
+        normalized = value.to_ascii_lowercase();
+        &normalized
+    } else {
+        value
+    };
+
+    match serde_saphyr::from_str_with_options(numeric_spelling, yaml_options()).ok()? {
         // `f64` prints `10.0` as `10`.
         serde_json::Value::Number(number) => Some(
             number
@@ -3307,9 +3318,7 @@ services:
         assert_eq!(fields, known, "SERVICE_FIELDS must list every service key");
     }
 
-    /// `serde_yaml_ng` recognised only lowercase radix prefixes, so `0X10`
-    /// was a string. As a text body it would now become a number, which the
-    /// body deserializer cannot take.
+    /// The configuration requires an explicit spelling for uppercase radix values.
     #[test]
     fn test_uppercase_radix_as_text_body_is_refused() {
         let error = load_error(
@@ -3470,7 +3479,9 @@ services:
             ("010", Some("10")),
             ("-007", Some("-7")),
             ("0X10", Some("16")),
+            ("-0O17", Some("-15")),
             ("0B101", Some("5")),
+            ("0Xg", None),
             ("1_000", Some("1000")),
             ("0x10", None),
             ("10", None),

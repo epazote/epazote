@@ -20,7 +20,7 @@ runs:
         set -euo pipefail
         sudo apt-get update -y
         sudo apt-get install -y rpm
-        cargo install cargo-generate-rpm --version 0.21.0 --locked
+        cargo install cargo-generate-rpm --version 0.21.1 --locked
         cargo install cargo-deb --version 3.8.0 --locked
 
     - id: info

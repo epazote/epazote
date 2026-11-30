@@ -1666,7 +1666,7 @@ mod tests {
             .zip(&contexts)
             .map(|(name, context)| execute_fallbacks(fallback_action(config, name), context, name));
 
-        for (outcome, result) in futures::future::join_all(runs).await {
+        for (outcome, result) in futures_util::future::join_all(runs).await {
             assert!(result.is_ok(), "fallback failed: {result:?}");
             assert!(
                 outcome.command != CommandOutcome::Skipped,

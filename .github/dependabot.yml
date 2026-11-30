@@ -22,3 +22,9 @@ updates:
         patterns:
           - "*"
     open-pull-requests-limit: 5
+
+  - package-ecosystem: "docker"
+    directory: "/.github/container"
+    target-branch: "sandbox"
+    schedule:
+      interval: "weekly"
