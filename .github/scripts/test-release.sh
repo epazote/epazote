@@ -3,8 +3,9 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 expect_failure() {
-    if "$@"; then
-        echo "Unexpected success: $*" >&2
+    local output
+    if output="$("$@" 2>&1)"; then
+        printf 'Unexpected success: %s\n%s\n' "$*" "$output" >&2
         exit 1
     fi
 }
