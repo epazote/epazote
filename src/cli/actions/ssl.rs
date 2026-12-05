@@ -539,7 +539,8 @@ mod tests {
     // Initialize crypto provider once before all tests
     #[ctor(unsafe)]
     fn init_crypto() {
-        rustls::crypto::CryptoProvider::install_default(rustls::crypto::ring::default_provider())
+        rustls::crypto::aws_lc_rs::default_provider()
+            .install_default()
             .expect("Failed to initialize crypto provider");
     }
 

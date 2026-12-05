@@ -58,9 +58,7 @@ async fn wait_for_shutdown_signal() -> Result<()> {
 /// Returns an error if the configuration is invalid or the metrics server fails to start.
 #[instrument(skip(action))]
 pub async fn handle(action: Action) -> Result<()> {
-    // rustls requires a cryptographic provider
-    let _ =
-        rustls::crypto::CryptoProvider::install_default(rustls::crypto::ring::default_provider());
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let Action::Run { config, bind, port } = action;
 

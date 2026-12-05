@@ -1,6 +1,11 @@
 Changelog
 =========
 
+## 5.3.1
+
+- Update `pin-project-lite` to 0.2.19 to clear the audit warning about the yanked release.
+- Fix the build with `rustls` 0.23.48 by switching to its default TLS provider, AWS-LC.
+
 ## 5.3.0
 
 ### Security
