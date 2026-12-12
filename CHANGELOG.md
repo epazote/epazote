@@ -1,6 +1,22 @@
 Changelog
 =========
 
+## Unreleased
+
+### Release
+
+- Prepare signed version bumps in a temporary worktree. Move the Unreleased
+  notes into a dated version section and use that section for GitHub release notes.
+- Resume an existing release run for the same commit with `just release`.
+  Retry failed jobs on the original run and advance `main` after release and CI pass.
+
+### Changed
+
+- Refresh Cargo dependencies and use the supported TLS configuration builders
+  with rustls 0.23.49.
+- Update the security audit workflow to `taiki-e/install-action` v2.91.1.
+- Point GitHub Sponsors funding at `epazote`.
+
 ## 5.3.1
 
 - Update `pin-project-lite` to 0.2.19 to clear the audit warning about the yanked release.

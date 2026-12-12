@@ -1,5 +1,6 @@
 use crate::cli::actions::metrics::ServiceMetrics;
 use anyhow::{Context, Result, anyhow};
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use rustls_native_certs::CertificateResult;
@@ -150,8 +151,11 @@ async fn get_cert_expiration_time_with_roots(
     port: u16,
     root_cert_store: RootCertStore,
 ) -> Result<u64> {
-    // Configure TLS client
-    let config = ClientConfig::builder()
+    let provider = CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(aws_lc_rs::default_provider()));
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
         .with_root_certificates(root_cert_store)
         .with_no_client_auth();
 
@@ -554,9 +558,12 @@ mod tests {
             generate_simple_self_signed(vec!["localhost".to_string()])?;
         let cert_der = cert.der().clone();
         let key_der = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(signing_key.serialize_der()));
-        let config = ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert_der.clone()], key_der)?;
+        let config = ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(vec![cert_der.clone()], key_der)?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let acceptor = TlsAcceptor::from(Arc::new(config));

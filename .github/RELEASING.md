@@ -4,8 +4,7 @@ Epazote uses `just release`: one manually dispatched
 [release.yml](workflows/release.yml), shared [local actions](actions),
 and the operator's [.justfile](../.justfile) recipe. The released commit is exactly the
 commit that passed `CI OK`; all uploaded files are built in that release run.
-The handwritten [CHANGELOG.md](../CHANGELOG.md) remains maintained; generated commit-subject
-GitHub release notes supplement it.
+GitHub release notes use the matching version section in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Release contract
 
@@ -34,7 +33,8 @@ Install Bash, Git, Just, jq, and Cargo Edit. Authenticate `gh` for the release
 repository and configure a Git signing key recognized by GitHub. Both `origin`
 URLs must point to the same GitHub.com repository.
 
-1. Contributions and dependency updates land on `sandbox`. Update the changelog.
+1. Contributions and dependency updates land on `sandbox`. Add release notes
+   under `## Unreleased` at the top of the changelog.
 2. Make the signed version bump the last release-preparation commit on a clean
    `sandbox` checkout.
 
@@ -46,17 +46,19 @@ URLs must point to the same GitHub.com repository.
    git push origin "$candidate:refs/heads/sandbox"
    ```
 
-   Each recipe checks the current checkout, bumps the version, checks it against
-   the fetched tags, updates the lockfile, and tests again before committing
-   `Cargo.toml`, `Cargo.lock`, and any Kubernetes example image tag change.
-   The commit remains local until you push it.
+   Each recipe tests the current checkout, then bumps the version in a temporary
+   worktree. It checks the fetched tags, updates the lockfile and the Kubernetes
+   example image tag, and dates the changelog entry in UTC. If there are no
+   pending notes, it adds a dependency update entry. Once the candidate passes
+   tests, the recipe signs the commit and fast-forwards the local branch.
 3. Wait for `CI OK` on `sandbox`, then push that exact SHA to `develop` with
    `git push origin "$candidate:refs/heads/develop"`. A rebase or squash creates
    a new SHA that needs fresh CI.
 4. Wait for `CI OK` on the `develop` push and run `just release` when ready to
-   publish. The recipe checks the exact SHA's develop gate, dispatches it with
-   `expected_sha`, and follows the run ID returned by GitHub. After the release
-   succeeds it checks `CI OK` again and fast-forwards `main` to the same SHA.
+   publish. The recipe checks the exact SHA's develop gate, then reuses an
+   existing Release run or dispatches with `expected_sha` and follows the run ID
+   returned by GitHub. After the release succeeds it checks `CI OK` again and
+   fast-forwards `main` to the same SHA.
 
 Keep `develop` and `main` fast-forward only. The workflow never pushes `main`;
 protected-branch updates use the operator's credentials after the final gate.
@@ -117,8 +119,10 @@ no active `epazote.yml` is packaged.
 Read the refusal before retrying. Wrong branch/version, existing or lower tag,
 main ancestry, and absent successful exact-SHA `CI OK` all block the guard.
 
-Use **Re-run failed jobs** for transient external failures. Successful jobs keep
-outputs, including the guard's resolved compiler. A rerun may replace its own
+Run `just release` again after a transient external failure. It retries the failed
+jobs once on the original run for the current `develop` commit. For a tagged
+release, it identifies the publishing run from the release notes. Successful
+jobs keep their outputs, including the guard's resolved compiler. A rerun may replace its own
 incomplete draft and re-verifies any published release. An existing crates.io
 version must have the verified checksum. Re-running the guard rejects an already
 tagged version. Review and remove an abandoned draft from a different run before
@@ -131,11 +135,9 @@ verification or crates.io subsequently fails: rerun the failed job, not the guar
 If recovery produces different bytes, asset verification must fail rather than
 silently replacing the published release.
 
-If `just release` stops after a successful release but before advancing `main`,
-wait for the captured SHA's develop push CI run to complete and its `CI OK` job
-to succeed, then `git push origin <released-sha>:refs/heads/main`. Do not gate on
-coverage or bypass a missing/pending/failed CI OK. Do not dispatch a second release
-of an already tagged version merely to advance `main`.
+If `just release` stops before advancing `main`, run it again while `develop`
+still points at the candidate. It follows an active run or reuses a successful
+one, checks `CI OK`, and advances `main` to the released SHA.
 
 ## Maintainer settings and first rollout
 

@@ -1,10 +1,11 @@
 export RELEASE_BUMP_BRANCH := "sandbox"
-export RELEASE_BUMP_FILES := "contrib/kubernetes/epazote.yml"
+export RELEASE_BUMP_FILES := "CHANGELOG.md\ncontrib/kubernetes/epazote.yml"
 
 import ".justfiles/release.just"
 
 test: build-bin clippy fmt
   bash .github/scripts/test-release.sh
+  bash .github/scripts/test-release-bump.sh
   cargo test --locked --all-features
 
 build-bin:
@@ -30,6 +31,7 @@ image tag="localhost/epazote:local":
 _release-bump-metadata version:
     #!/usr/bin/env bash
     set -euo pipefail
+    bash .github/scripts/changelog.sh release {{quote(version)}}
     manifest=contrib/kubernetes/epazote.yml
     updated="$(awk -v version={{quote(version)}} '
         /^[[:space:]]+image: ghcr\.io\/epazote\/epazote:/ {
