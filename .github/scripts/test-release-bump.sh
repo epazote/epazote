@@ -75,7 +75,7 @@ changelog release 1.2.3
 for pending in "- Ready to ship." ""; do
     printf '%s\n\n## Unreleased\n\n%s\n\n%s\n' "$preamble" "$pending" "$previous" > CHANGELOG.md
     changelog release 1.3.0
-    grep -Eq '^## \[1\.3\.0\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$' CHANGELOG.md
+    grep -Eq '^## 1\.3\.0 - [0-9]{4}-[0-9]{2}-[0-9]{2}$' CHANGELOG.md
     [[ "$(changelog notes 1.3.0)" == "${pending:-$dependency_note}" ]]
     [[ "$(changelog notes 1.2.2)" == "- Previous." ]]
 done

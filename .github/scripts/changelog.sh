@@ -13,7 +13,8 @@ case $1 in
     release)
         updated=$(mktemp)
         trap 'rm -f -- "$updated"' EXIT
-        awk -v version="$version" -v date="$(date -u +%F)" '
+        heading="## $version - $(date -u +%F)"
+        awk -v version="$version" -v heading="$heading" '
             function fallback() { print "### Changed\n- Updated dependencies.\n" }
             function close_pending() {
                 if (pending && !has_notes) fallback()
@@ -26,7 +27,7 @@ case $1 in
                     exit 1
                 }
                 if (++sections == 1) {
-                    print "## [" version "] - " date
+                    print heading
                     if ($0 == "## Unreleased") { pending = 1; next }
                     print ""
                     fallback()
@@ -41,7 +42,7 @@ case $1 in
                 close_pending()
                 if (!sections) {
                     if (NR) print ""
-                    print "## [" version "] - " date "\n"
+                    print heading "\n"
                     fallback()
                 }
             }
