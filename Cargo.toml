@@ -1,6 +1,6 @@
 [package]
 name = "epazote"
-version = "5.3.1"
+version = "5.3.2"
 authors = ["Nicolas Embriz <nbari@tequila.io>"]
 description = "Automated HTTP (microservices) supervisor 🌿"
 documentation = "https://docs.rs/epazote/latest/epazote/"
