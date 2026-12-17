@@ -38,6 +38,13 @@ case "$*" in
             coverage) jobs='[{"name":"coverage / Coverage","status":"completed","conclusion":"failure"}]' ;;
             unrelated) jobs='[{"name":"Build","status":"completed","conclusion":"success"}]' ;;
             failed) jobs='[{"name":"CI OK","status":"completed","conclusion":"failure"}]' ;;
+            final-gate)
+                if grep -Fxq watch "$RELEASE_TEST_LOG"; then
+                    jobs='[{"name":"CI OK","status":"completed","conclusion":"failure"}]'
+                else
+                    jobs='[{"name":"CI OK","status":"completed","conclusion":"success"}]'
+                fi
+                ;;
             *) jobs='[{"name":"CI OK","status":"completed","conclusion":"success"}]' ;;
         esac
         printf '[{"jobs":%s}]\n' "$jobs"
@@ -50,14 +57,15 @@ case "$*" in
         case "$RELEASE_TEST_CASE" in
             succeeded) status=completed conclusion=success id=123 ;;
             active) status=in_progress conclusion=null id=123 ;;
-            retry) status=completed conclusion=failure id=123 ;;
+            retry|retry-fails|publisher) status=completed conclusion=failure id=123 ;;
             published) status=completed conclusion=failure id=321 ;;
+            partial) echo '[{"total_count":2,"workflow_runs":[]}]'; exit 0 ;;
             *) echo '[{"workflow_runs":[]}]'; exit 0 ;;
         esac
         jq -nc --arg sha "$RELEASE_TEST_SHA" --arg status "$status" --arg conclusion "$conclusion" --argjson id "$id" \
             '[{workflow_runs:[{id:$id,head_sha:$sha,head_branch:"develop",status:$status,conclusion:$conclusion,run_attempt:1}]}]'
         ;;
-    *'/releases/tags/5.3.1') echo "<!-- Release run 123 at $RELEASE_TEST_SHA -->" ;;
+    *'/releases/tags/5.3.1 --jq .body') echo "<!-- Release run 123 at $RELEASE_TEST_SHA -->" ;;
     *workflows/release.yml/dispatches*)
         [[ "$*" == *'X-GitHub-Api-Version: 2026-03-10'* ]]
         [[ "$*" == *"inputs[expected_sha]=$RELEASE_TEST_SHA"* ]]
@@ -69,20 +77,37 @@ case "$*" in
         ;;
     'run watch 123 --repo github.com/epazote/epazote --exit-status')
         echo watch >> "$RELEASE_TEST_LOG"
+        if [[ "$RELEASE_TEST_CASE" == delayed && "$(grep -cFx watch "$RELEASE_TEST_LOG")" == 1 ]]; then
+            exit 1
+        fi
         ;;
     *'/actions/runs/123 --silent') ;;
     *'/actions/runs/123 --jq '*)
+        sha=$RELEASE_TEST_SHA
+        branch=develop
         case "$RELEASE_TEST_CASE" in
-            release-failed) echo '1 completed failure' ;;
+            release-failed) state='1 completed failure' ;;
+            retry-fails) state='2 completed failure' ;;
             retry)
                 if [[ "$(grep -cF watch "$RELEASE_TEST_LOG")" == 1 ]]; then
-                    echo '1 completed failure'
+                    state='1 completed failure'
                 else
-                    echo '2 completed success'
+                    state='2 completed success'
                 fi
                 ;;
-            *) echo '1 completed success' ;;
+            delayed)
+                if [[ "$(grep -cFx watch "$RELEASE_TEST_LOG")" == 1 ]]; then
+                    echo '{"message":"Not Found"}'
+                    exit 1
+                fi
+                state='1 completed success'
+                ;;
+            publisher) state='2 completed success' ;;
+            wrong-run-sha) sha=0000000000000000000000000000000000000000; state='1 completed success' ;;
+            wrong-run-branch) branch=sandbox; state='1 completed success' ;;
+            *) state='1 completed success' ;;
         esac
+        printf '%s %s %s\n' "$sha" "$branch" "$state"
         ;;
     *) echo "Unexpected gh arguments: $*" >&2; exit 2 ;;
 esac
@@ -96,7 +121,7 @@ case "$*" in
     'fetch --quiet origin refs/heads/develop') ;;
     'rev-parse FETCH_HEAD') echo "$RELEASE_TEST_SHA" ;;
     'ls-remote --tags origin')
-        if [[ "$RELEASE_TEST_CASE" == published ]]; then
+        if [[ "$RELEASE_TEST_CASE" == published || "$RELEASE_TEST_CASE" == publisher ]]; then
             printf '%s\trefs/tags/5.3.1\n' "$RELEASE_TEST_SHA"
         fi
         ;;
@@ -117,22 +142,34 @@ for scenario in failed unrelated wrong-sha; do
     expect_failure bash .github/scripts/ci-ok-status.sh epazote/epazote "$RELEASE_TEST_SHA"
 done
 
-for scenario in failed no-id release-failed published; do
-    export RELEASE_TEST_CASE=$scenario
+check_refusal() {
     : > "$RELEASE_TEST_LOG"
-    expect_failure bash .github/scripts/release-develop.sh
-    if grep -Fxq push "$RELEASE_TEST_LOG"; then
-        echo "Advanced main after a failed release: $scenario" >&2
+    local output
+    if output=$(RELEASE_TEST_CASE=$1 bash .github/scripts/release-develop.sh 2>&1) ||
+        [[ "$output" != *"$2"* || "$(cat "$RELEASE_TEST_LOG")" != "$3" ]]; then
+        printf 'Unexpected release result for %s:\n%s\nCalls:\n' "$1" "$output" >&2
+        cat "$RELEASE_TEST_LOG" >&2
         exit 1
     fi
-done
+}
+check_refusal failed 'CI OK is failure' ''
+check_refusal no-id 'dispatch returned no run ID' dispatch
+check_refusal release-failed 'ended with failure' $'dispatch\nwatch'
+check_refusal published 'no Release run for it succeeded' ''
+check_refusal partial 'did not list every Release run' ''
+check_refusal retry-fails 'ended with failure' $'retry\nwatch'
+check_refusal final-gate 'CI OK is failure' $'dispatch\nwatch'
+check_refusal wrong-run-sha 'is not for develop at' $'dispatch\nwatch'
+check_refusal wrong-run-branch 'is not for develop at' $'dispatch\nwatch'
 check_release() {
     : > "$RELEASE_TEST_LOG"
     RELEASE_TEST_CASE=$1 bash .github/scripts/release-develop.sh
     [[ "$(cat "$RELEASE_TEST_LOG")" == "$2" ]]
 }
 check_release pass $'dispatch\nwatch\npush'
+check_release delayed $'dispatch\nwatch\nwatch\npush'
 check_release succeeded push
 check_release active $'watch\npush'
 check_release retry $'retry\nwatch\nwatch\npush'
+check_release publisher $'retry\nwatch\npush'
 echo 'Release version, CI gate, dispatch, and recovery checks passed.'

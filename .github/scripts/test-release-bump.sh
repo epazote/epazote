@@ -4,7 +4,7 @@ set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT
-for phase in baseline candidate; do
+for phase in watcher baseline candidate; do
     repo="$temp/$phase"
     git init -q -b sandbox "$repo"
     cd "$repo"
@@ -40,7 +40,11 @@ JUST
 sed 's/version = "0.1.0"/version = "0.1.1"/' Cargo.toml > manifest.tmp
 mv manifest.tmp Cargo.toml
 STUB
-    chmod +x bin/cargo-set-version
+    cat > bin/pgrep <<'STUB'
+#!/bin/sh
+[ "$PHASE" = watcher ]
+STUB
+    chmod +x bin/cargo-set-version bin/pgrep
     git add .
     git -c user.name=Test -c user.email=test@example.org commit -qm initial --no-gpg-sign
     git remote add origin "$repo"
@@ -49,6 +53,12 @@ STUB
         cat "$log" >&2
         echo "Expected the $phase test gate to reject the bump" >&2
         exit 1
+    fi
+    if [[ "$phase" == watcher ]]; then
+        grep -Fxq 'Stop cargo watch before bumping.' "$log"
+        [[ -z "$(git status --porcelain)" && ! -e "$repo/../tested-$phase" ]]
+        echo "Passed: active cargo watcher blocks the bump before testing"
+        continue
     fi
     if [[ "$(git show :CHANGELOG.md)" != staged || "$(cat CHANGELOG.md)" != $'staged\nunstaged' ]] ||
         ! git diff --exit-code HEAD -- Cargo.toml Cargo.lock; then
@@ -64,7 +74,7 @@ mkdir "$temp/notes"
 cd "$temp/notes"
 changelog() { bash "$root/.github/scripts/changelog.sh" "$@"; }
 preamble=$'# Changelog\n\nRelease history.'
-previous=$'## [1.2.2] - 2026-01-01\n\n- Previous.'
+previous=$'## 1.2.2 - 2026-01-01\n\n- Previous.'
 dependency_note=$'### Changed\n- Updated dependencies.'
 printf '%s\n\n%s\n' "$preamble" "$previous" > CHANGELOG.md
 changelog release 1.2.3
@@ -75,7 +85,7 @@ changelog release 1.2.3
 for pending in "- Ready to ship." ""; do
     printf '%s\n\n## Unreleased\n\n%s\n\n%s\n' "$preamble" "$pending" "$previous" > CHANGELOG.md
     changelog release 1.3.0
-    grep -Eq '^## 1\.3\.0 - [0-9]{4}-[0-9]{2}-[0-9]{2}$' CHANGELOG.md
+    grep -Eq '^## \[1\.3\.0\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$' CHANGELOG.md
     [[ "$(changelog notes 1.3.0)" == "${pending:-$dependency_note}" ]]
     [[ "$(changelog notes 1.2.2)" == "- Previous." ]]
 done

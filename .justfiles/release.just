@@ -23,6 +23,10 @@ _release-bump kind:
     start="$(git rev-parse HEAD)"
     status="$(git status --porcelain --untracked-files=normal)"
     [[ -z "$status" ]] || fail "Commit or stash your changes before bumping."
+    if pgrep -f '[c]argo watch|[c]argo-watch' >/dev/null; then
+        fail "Stop cargo watch before bumping."
+    fi
+
     checkout="$(git rev-parse --show-toplevel)"
     checkout="$(cd "$checkout" && pwd -P)"
     recipe="$(realpath {{quote(justfile())}})"

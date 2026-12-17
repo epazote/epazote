@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow};
 use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle};
+use serde_saphyr::granit_parser::{Event, Parser};
 use std::str::FromStr;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -851,17 +851,17 @@ fn reject_ambiguous_numbers(yaml: &str) -> Result<()> {
         };
 
         match event {
-            Event::MappingStart(_, anchor, _) => frames.push(Frame {
+            Event::MappingStart { anchor_id, .. } => frames.push(Frame {
                 node: Node::Map(None),
-                anchor,
+                anchor: anchor_id,
                 ambiguous: None,
             }),
-            Event::SequenceStart(_, anchor, _) => frames.push(Frame {
+            Event::SequenceStart { anchor_id, .. } => frames.push(Frame {
                 node: Node::Seq(0),
-                anchor,
+                anchor: anchor_id,
                 ambiguous: None,
             }),
-            Event::MappingEnd | Event::SequenceEnd => {
+            Event::MappingEnd { .. } | Event::SequenceEnd { .. } => {
                 if let Some(frame) = frames.pop()
                     && let Some(found) = frame.ambiguous
                 {
@@ -872,8 +872,14 @@ fn reject_ambiguous_numbers(yaml: &str) -> Result<()> {
                 }
                 advance(&mut frames, None);
             }
-            Event::Scalar(value, style, anchor, tag) => {
-                if matches!(style, ScalarStyle::Plain)
+            Event::Scalar {
+                value,
+                style,
+                anchor_id,
+                tag,
+                ..
+            } => {
+                if style.is_plain()
                     && tag.is_none()
                     && let Some(number) = ambiguous_number(&value)
                 {
@@ -884,16 +890,16 @@ fn reject_ambiguous_numbers(yaml: &str) -> Result<()> {
                         column: span.start.col() + 1,
                     };
                     // Recorded even as a key: an alias can replay it as a value.
-                    if anchor != 0 {
-                        anchors.insert(anchor, found.clone());
+                    if anchor_id != 0 {
+                        anchors.insert(anchor_id, found.clone());
                     }
                     check_ambiguous(&frames, &found)?;
                     note_ambiguous(&mut frames, found);
                 }
                 advance(&mut frames, Some(&value));
             }
-            Event::Alias(anchor) => {
-                if let Some(found) = anchors.get(&anchor).cloned() {
+            Event::Alias { anchor_id, .. } => {
+                if let Some(found) = anchors.get(&anchor_id).cloned() {
                     check_ambiguous(&frames, &found)?;
                     note_ambiguous(&mut frames, found);
                 }
@@ -981,8 +987,8 @@ fn ambiguous_number(value: &str) -> Option<String> {
         return None;
     }
 
-    // `serde-saphyr` 2.2 infers strings for uppercase radix prefixes. Keep
-    // requiring explicit strings or numbers for these spellings in config.
+    // Keep requiring explicit strings or numbers for uppercase radix spellings,
+    // even if the YAML parser infers them as strings.
     let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
     let normalized;
     let numeric_spelling = if matches!(digits.as_bytes(), [b'0', b'X' | b'O' | b'B', ..]) {

@@ -111,9 +111,14 @@ if [[ -z "$conclusion" ]]; then
     while (( unread < 30 )); do
         gh run watch "$id" --repo "github.com/$repo" --exit-status || true
         if state="$(gh api --hostname github.com "$runs/$id" \
-            --jq '"\(.run_attempt) \(.status) \(.conclusion // "")"' 2>/dev/null)" &&
-            read -r attempt status result <<<"$state" &&
-            [[ "$attempt" =~ ^[0-9]+$ ]] && (( attempt >= expected_attempt )); then
+            --jq '"\(.head_sha) \(.head_branch) \(.run_attempt) \(.status) \(.conclusion // "")"' 2>/dev/null)" &&
+            read -r run_sha run_branch attempt status result <<<"$state"; then
+            [[ "$run_sha" == "$sha" && "$run_branch" == develop ]] ||
+                { echo "Release run $id is not for develop at $sha: $page/$id" >&2; exit 1; }
+        else
+            attempt=
+        fi
+        if [[ "$attempt" =~ ^[0-9]+$ ]] && (( attempt >= expected_attempt )); then
             unread=0
             if [[ "$status" == completed ]]; then
                 conclusion=${result:-unknown}

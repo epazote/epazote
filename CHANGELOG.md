@@ -1,6 +1,15 @@
 Changelog
 =========
 
+## Unreleased
+
+### Changed
+
+- Refresh Cargo dependencies, including `serde-saphyr` 3.1 and
+  `tracing-subscriber` 0.3.24.
+- Adapt the YAML configuration pre-scan to `serde-saphyr` 3.1 while preserving
+  rejection of ambiguous unquoted numbers in request bodies and JSON expectations.
+
 ## 5.3.2 - 2026-12-12
 
 ### Release

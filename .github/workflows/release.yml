@@ -77,7 +77,8 @@ jobs:
           INFO_VERSION: ${{ steps.info.outputs.version }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" != refs/heads/develop || "$GITHUB_SHA" != "$EXPECTED_SHA" ]]; then
+          if [[ "$GITHUB_REF" != refs/heads/develop || "$GITHUB_SHA" != "$EXPECTED_SHA" ||
+                "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]]; then
             echo "::error::Dispatch develop at the expected candidate SHA ($EXPECTED_SHA)."
             exit 1
           fi
