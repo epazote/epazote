@@ -1,4 +1,3 @@
-use crate::cli::commands::built_info;
 use anyhow::{Result, anyhow};
 use axum::{Router, extract::State, http::StatusCode, response::IntoResponse, routing::get};
 use prometheus::{HistogramVec, IntCounterVec, IntGaugeVec, Registry, histogram_opts, opts};
@@ -171,7 +170,7 @@ impl ServiceMetrics {
         self.epazote_build_info
             .with_label_values(&[
                 env!("CARGO_PKG_VERSION"),
-                built_info::GIT_COMMIT_HASH.unwrap_or("unknown"),
+                option_env!("EPAZOTE_GIT_COMMIT_HASH").unwrap_or("unknown"),
             ])
             .set(1);
     }

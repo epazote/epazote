@@ -7,6 +7,9 @@ Changelog
 
 - Refresh Cargo dependencies, including `serde-saphyr` 3.2, `tokio` 1.55,
   and `tower-http` 0.7.
+- Remove the `git2` build dependency to clear the unsoundness advisory
+  RUSTSEC-2026-0706. The git revision exposed in build info now comes from
+  the build-time `git` CLI instead of libgit2.
 
 ## [5.3.3] - 2026-12-17
 

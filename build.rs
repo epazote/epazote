@@ -13,14 +13,17 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
     let version = env::var("CARGO_PKG_VERSION").unwrap_or_default();
-    let long_version = if let Some(hash) = packaged_commit(&manifest_dir) {
-        format!("{version} ({hash:.9})")
+    let (commit_hash, long_version) = if let Some(hash) = packaged_commit(&manifest_dir) {
+        (Some(hash.clone()), format!("{version} ({hash:.9})"))
     } else if let Some((hash, date)) = checked_out_commit(&manifest_dir) {
-        format!("{version} ({hash:.9} {date})")
+        (Some(hash.clone()), format!("{version} ({hash:.9} {date})"))
     } else {
-        version
+        (None, version)
     };
 
+    if let Some(hash) = commit_hash {
+        println!("cargo:rustc-env=EPAZOTE_GIT_COMMIT_HASH={hash}");
+    }
     println!("cargo:rustc-env=EPAZOTE_LONG_VERSION={long_version}");
 }
 
