@@ -1,6 +1,14 @@
 Changelog
 =========
 
+## Unreleased
+
+### Changed
+
+- Update the container base image to Alpine 3.25.1 and re-pin the
+  `tini-static` package to the v3.25 community repository with matching
+  checksums.
+
 ## [5.3.4] - 2026-12-30
 
 ### Changed
