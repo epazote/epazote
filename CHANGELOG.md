@@ -1,6 +1,13 @@
 Changelog
 =========
 
+## Unreleased
+
+### Changed
+
+- Refresh Cargo dependencies, including `serde-saphyr` 3.2, `tokio` 1.55,
+  and `tower-http` 0.7.
+
 ## [5.3.3] - 2026-12-17
 
 ### Changed
