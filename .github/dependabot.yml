@@ -22,6 +22,12 @@ updates:
         patterns:
           - "*"
     open-pull-requests-limit: 5
+    # Actions stay SHA-pinned for reproducibility and supply-chain safety, so a
+    # patch-only release is not worth a pin-update PR. The next minor or major
+    # PR brings the pins up to date, patches included.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-patch"]
 
   - package-ecosystem: "docker"
     directory: "/.github/container"
