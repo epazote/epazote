@@ -1,7 +1,7 @@
 Changelog
 =========
 
-## Unreleased
+## [5.3.4] - 2026-12-30
 
 ### Changed
 
